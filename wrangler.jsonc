@@ -1,0 +1,10 @@
+// Cloudflare Worker that serves this folder as a static site. No build step, no server code.
+// "name" must match the Worker's name in the Cloudflare dashboard.
+// Files that should not be published are listed in .assetsignore.
+{
+  "name": "addressable-leds",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./"
+  }
+}
