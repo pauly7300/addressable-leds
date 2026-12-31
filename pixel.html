@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Inside the LED pixel</title>
+<meta name="description" content="Interactive animation of the tiny chip inside a WS2812B (NeoPixel) addressable LED. Three views: a stopwatch that reads each bit with one look, a counter that keeps 24 bits and passes on a shorter rebuilt message, and three blinking dimmers that blend into one color, with sliders to mix your own. Clickable terms and a glossary define the vocabulary. Dark circuit look. Companion to How addressable LEDs work and Inside the LED controller.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+:root{--bg:#1b181c;--stage:#0c0b0d;--ink:#f5f0ea;--soft:#bdb3ad;--cu:#eb9a63;--line:#4a4247}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);color-scheme:dark;font:17px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Barlow Semi Condensed",Barlow,sans-serif;font-weight:600;line-height:1.08;margin:0}p{margin:0}
+button,input{font:inherit;color:inherit}a{color:var(--cu)}
+button{min-height:40px;padding:4px 15px;border:1px solid var(--line);border-radius:6px;background:transparent;cursor:pointer}
+button:hover{border-color:var(--cu)}button[aria-pressed=true]{background:var(--cu);border-color:var(--cu);color:#1b120c;font-weight:600}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.g{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.g>span{color:var(--soft);margin-right:4px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#app{display:flex;flex-direction:column;height:100vh;min-height:700px;background:var(--bg)}
+header{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:0 48px;align-items:start;padding:18px 28px 12px;min-height:128px}
+h1{font-size:clamp(32px,2.7vw,46px);max-width:8em}#ct{font-size:clamp(23px,1.6vw,29px);margin-bottom:4px}
+#cb{max-width:112ch;font-size:clamp(16px,1vw,19px);line-height:1.42}
+#steps{list-style:none;margin:0;padding:0 28px 12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#steps li{border:1px solid var(--line);border-radius:6px;padding:6px 14px;color:var(--soft);line-height:1.3;font-variant-numeric:tabular-nums}
+#steps b{display:block;color:var(--ink);font-weight:600}
+#steps li.on{background:#f5f0ea;border-color:#f5f0ea;color:#3a3034}#steps li.on b{color:#1b120c}
+[hidden]{display:none!important}
+#mix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 32px;padding:0 28px 12px}
+#mix label{display:grid;grid-template-columns:auto 1fr;gap:0 10px;font-weight:600;line-height:1.5}#mix output{font-variant-numeric:tabular-nums;color:var(--soft);text-align:right}#mix input{grid-column:1/-1;width:100%;height:30px;margin:0;cursor:pointer}
+#stage{flex:1;min-height:0;background:var(--stage);border-block:1px solid var(--line)}
+#cv{display:block;width:100%;height:100%}
+</style>
+<div id="app">
+<header><h1>Inside the LED pixel</h1><div><h2 id="ct"></h2><p id="cb"></p></div></header>
+<ol id="steps"></ol>
+<div id="mix" hidden><label>Green <output id="og"></output><input id="mg" type="range" min="0" max="255" value="127" style="accent-color:#2fd45a"></label><label>Red <output id="or"></output><input id="mr" type="range" min="0" max="255" value="255" style="accent-color:#ff4a3d"></label><label>Blue <output id="ob"></output><input id="mb" type="range" min="0" max="255" value="40" style="accent-color:#4b83ff"></label></div>
+<div id="stage"><canvas id="cv" role="img" aria-label="Animated view of the circuits inside one addressable LED. The text above and below describes the current step."></canvas></div>
+<style>
+#dock{padding:10px 28px 14px}
+#bar{display:flex;flex-wrap:wrap;gap:0 24px;align-items:center;justify-content:space-between;font-weight:500;font-size:19px;min-height:36px;font-variant-numeric:tabular-nums}
+#speed{color:var(--cu)}
+#zr{position:relative;margin-top:4px}#zr label{position:absolute;left:0;top:8px;line-height:1.15;font-size:15px;color:var(--soft)}
+#zoom{display:block;width:calc(75% + 28px);height:38px;margin:0 auto;appearance:none;-webkit-appearance:none;background:transparent;cursor:pointer}
+#zoom::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--cu),#fff)}
+#zoom::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--cu),#fff)}
+#zoom::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;margin-top:-11px;border-radius:50%;background:#fff;border:6px solid var(--cu)}
+#zoom::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:6px solid var(--cu)}
+#stops{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}#stops button{min-height:36px;padding:4px}
+#ctl{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:space-between;padding-top:12px}
+#play{min-width:88px}#skip{min-width:172px}#ctl button{padding-inline:13px}
+</style>
+<div id="dock">
+<div id="bar"><span id="status"></span><span id="speed"></span></div>
+<div id="zr"><label for="zoom">Speed</label><input id="zoom" type="range" min="0" max="3" step="0.001" value="0"></div>
+<div id="stops"></div>
+<div id="ctl">
+<div class="g" id="views"><button data-v="0" title="1">Reading a bit</button><button data-v="1" title="2">Keep and pass on</button><button data-v="2" title="3">Making the color</button></div>
+<div class="g"><button id="play" title="Space">Pause</button><button id="step" title="Right arrow">Next step</button><button id="skip" title="S"></button></div>
+<div class="g" id="sample" hidden><span>Try</span><button data-x="255,255,255">White</button><button data-x="80,255,0">Orange</button><button data-x="0,150,255">Purple</button><button data-x="25,25,25">Dim white</button></div>
+<div class="g"><button id="full" title="F">Full screen</button></div>
+</div></div></div>
+
+<style>
+#more{max-width:1240px;margin:auto;padding:44px max(16px,3vw) 48px}#more h2{font-size:32px}
+#facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:22px 32px;margin-top:22px}
+#facts b{display:block;font:600 38px/1.1 "Barlow Semi Condensed",Barlow,sans-serif;color:var(--cu)}
+.n{color:var(--soft);font-size:16px;max-width:76ch;padding-top:18px}
+kbd{font:600 15px Barlow,sans-serif;color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:1px 7px}
+</style>
+<section id="more"><h2>A handful of fixed circuits, not a computer</h2>
+<div id="facts">
+<div><b>1 look</b>per bit, about 0.6 µs after its rising edge.</div>
+<div><b>24 bits</b>kept by each pixel. Everything after that is passed on.</div>
+<div><b>0.3 µs</b>at most, to repeat a bit to the next pixel.</div>
+<div><b>16.8 million</b>possible settings: 256 levels each of green, red and blue.</div></div>
+<p class="n">The maker does not publish how the chip reads its wire. The stopwatch here follows an engineer’s published measurements, which found timing steps of roughly 0.17 to 0.21 µs and a dividing line between 0 and 1 close to 0.6 µs. See <a href="https://cpldcpu.github.io/2014/01/14/light_ws2812-library-v2-0-part-i-understanding-the-ws2812">his notes on the signal</a> and <a href="https://cpldcpu.com/2020/12/19/power-analysis-probing-ws2812-rgb-leds/">on the blinking</a>. Older versions blink about 400 times a second instead of 2,000. Inside the package, the parts are drawn larger than life.</p>
+<p class="n">Keys: <kbd>Space</kbd> play or pause, <kbd>→</kbd> next step, <kbd>1</kbd> to <kbd>3</kbd> views, <kbd>S</kbd> skip ahead, <kbd>G</kbd> glossary, <kbd>F</kbd> full screen.</p></section>
+
+<script>
+{
+const $=i=>document.getElementById(i),cv=$('cv'),c=cv.getContext('2d');
+const N=50,BIT=1.25,DATA=1500,LATCH=1780,FRAME=1800,LOOK=.6,LAG=.3,DROP=1.05,EPS=1e-6,CYC=500;   // CYC: one blink, 2,000 a second
+const INK='#f5f0ea',SOFT='#bdb3ad',HI='#ffab70',LO='#6f94a1',PASS='#8fe0d6',CN=['green','red','blue'],CH=['#2fd45a','#ff4a3d','#4b83ff'],PURE=[[40,255,90],[255,50,35],[60,110,255]];
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x)),mix=(a,b,p)=>a+(b-a)*p,ss=(x,a,b)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x)};
+const at=(z,a)=>{const i=Math.min(a.length-2,Math.floor(z)),p=z-i;return Math.exp(mix(Math.log(a[i]),Math.log(a[i+1]),p))};
+const mod=(a,n)=>((a%n)+n)%n,SLOWS=[[2e6,1e5,1e3,1],[2e6,1e5,1e3,1],[1e4,2e3,100,1]];
+
+// ---------- one clock, real bits ----------
+const HUES=[[[255,70,15],[200,20,255]],[[255,190,20],[255,40,70]],[[60,255,80],[20,140,255]],[[20,190,255],[90,50,255]],[[215,60,255],[255,90,30]]];
+let off=1;const picture=o=>Array.from({length:N},(_,i)=>{const u=mod(i+o,N),q=u%10,b=.76**q,[h,e]=HUES[Math.floor(u/10)],p=h.map((v,j)=>Math.round(mix(v,e[j],Math.min(1,q/5))*b));return[p[1],p[0],p[2]]});
+const bitOf=(buf,k)=>buf[Math.floor(k/24)][(k%24)>>3]>>(7-k%8)&1;
+let prev=picture(0),disp=prev[0],cur=picture(1),frame=1,t=0,z=0,zGoal=null,view=0,rate=.5,fast=false,stopAt=null,dirty=true,b2=0,mine=[127,255,40],flash=0;
+let playing=!matchMedia('(prefers-reduced-motion:reduce)').matches;
+const wear=k=>(((k*7919)%13)/12-.5)*.14,std=v=>v?.8:.4,hiIn=(buf,k)=>std(bitOf(buf,k))+wear(k);  // arriving pulses vary a little, as real ones do
+const inV=()=>{if(t>=DATA-EPS)return 0;const k=Math.floor(t/BIT+EPS);return t-k*BIT<hiIn(cur,k)-EPS?1:0};
+const outV=()=>{const u=t-LAG;if(u<-EPS||u>=DATA-EPS)return 0;const k=Math.floor(u/BIT+EPS);return k>=24&&u-k*BIT<std(bitOf(cur,k))-EPS?1:0};
+const heard=()=>t>=LATCH-EPS?0:clamp(Math.floor((t-DROP)/BIT+EPS)+1,0,24),passing=()=>t>=23*BIT+DROP-EPS&&t<LATCH;
+function next(){const b=1e6/at(z,SLOWS[view]),s=t<DATA-EPS?[DATA,b]:t<LATCH-EPS?[LATCH,Math.max(b,56)]:[FRAME,Math.max(b,10)];fast=s[1]>b*1.4;return s}
+function latch(){if(disp!==cur[0]){disp=cur[0];flash=1}}
+function advance(dt){
+  if(view===2){rate=1e6/at(z,SLOWS[2]);b2=mod(b2+rate*dt,CYC);return}
+  let left=dt,n=0;while(left>1e-9&&n++<900){let[e,r]=next();rate=r;
+    if(stopAt!==null)e=Math.min(e,stopAt-frame*FRAME);
+    const need=Math.max(0,(e-t)/r);if(need>left){t+=left*r;left=0}else{t=e;left-=need;
+      if(t>=LATCH-EPS)latch();
+      if(t>=FRAME-EPS){t=0;frame++;prev=cur;off=mod(off+1,N);cur=picture(off)}
+      if(stopAt!==null&&frame*FRAME+t>=stopAt-EPS){stopAt=null;playing=false;ui();return}}}}
+function stepOn(){if(view===2)return;let g;if(t>=DATA-EPS)g=t<LATCH-EPS?LATCH:FRAME;else{const k=Math.floor(t/BIT+EPS),f=t-k*BIT;g=k*BIT+[.2,.4,LOOK,DROP,BIT].find(x=>x>f+1e-4)}
+  stopAt=frame*FRAME+g;playing=true;ui()}
+const early=()=>t<22*BIT-EPS;
+function skip(){t=early()?22*BIT:t<DATA-3*BIT?DATA-2*BIT:LATCH;if(t>=LATCH)latch();stopAt=null;playing=true;page=-1;if(z>.6)zGoal=0;ui()}
+
+// ---------- drawing ----------
+let W=1000,HT=500,dpr=1,page=0,pw=5,K=1;
+const F=(s,w=500)=>{c.font=`${w} ${s}px "Barlow Semi Condensed",Barlow,sans-serif`};
+function txt(s,x,y,size,col=INK,al='left',w=500){F(size,w);c.fillStyle=col;c.textAlign=al;c.textBaseline='middle';c.fillText(s,x,y)}
+function box(x,y,w,h,r,fill,stroke,lw=1){c.beginPath();c.roundRect(x,y,Math.max(0,w),Math.max(0,h),Math.min(r,w/2,h/2));if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=lw;c.stroke()}}
+function ln(col,w,...p){c.strokeStyle=col;c.lineWidth=w;c.lineCap='round';c.lineJoin='round';c.beginPath();p.forEach((q,i)=>i?c.lineTo(...q):c.moveTo(...q));c.stroke()}
+function dot(x,y,r,col){c.beginPath();c.arc(x,y,r,0,7);c.fillStyle=col;c.fill()}
+const rgb=(p,a=1)=>`rgba(${p[1]},${p[0]},${p[2]},${a})`,lift=p=>{const m=Math.max(...p,1);return p.map(v=>Math.round(40+v*181/m))};
+const volt=l=>l?HI:LO;
+function glow(x,y,r,p,a){const g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,rgb(p,a));g.addColorStop(1,rgb(p,0));c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r)}
+// a row of 24 bits, grouped by color
+function row(x,y,w,h,val,has,hot=-1){const s=w/25.2;for(let b=0;b<24;b++){const g=b>>3,q=x+b*s+g*s*.6,on=has(b),v=on?val(b):0;
+  box(q,y,s*.88,h,3,on?(v?CH[g]:'#2a2529'):'#141215',b===hot?'#fff':on?CH[g]:'#6b5f66',b===hot?3:1);if(on)txt(v,q+s*.44,y+h/2+1,Math.min(s*.8,h*.66),v?'#0c0b0d':INK,'center',600)}
+  return b=>x+b*s+(b>>3)*s*.6+s*.44}
+
+function draw(){
+  c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,HT);K=clamp(Math.min(W/1240,HT/440),.88,1.7);
+  const blur=ss(rate/60,.35,1);[reading,share,color][view](blur)}
+
+function reading(blur){
+  const pad=20*K,sh=HT*.32,A=HT-sh,top=12*K,h=A-top*2,on=t<DATA-EPS,k=on?Math.floor(t/BIT+EPS):N*24-1,f=on?t-k*BIT:0,v=bitOf(cur,k),l=inV(),fastNow=blur>.5&&on;
+  const cx=W*.13,cw=W-pad-cx,wy=top+h*.36,rowY=top+h*.77,rowH=h*.15;
+  box(cx,top,cw,h,12,'#2c262b','#93868d',1.5);txt('Pixel 1’s chip',cx+cw-16*K,top+18*K,17*K,INK,'right',600);
+  // wire in
+  const r=Math.min(h*.235,cw*.12),dx=cx+cw*.17,col=fastNow?'#b7a08d':volt(l);
+  ln(col,(l&&!fastNow?12:9)*K,[0,wy],[dx-r-10*K,wy]);txt('Data in',pad,wy-22*K,16*K,SOFT);
+  txt(fastNow?'High and low':l?'High':'Low',pad,wy+25*K,(fastNow?16:24)*K,col,'left',600);
+  // stopwatch
+  const ang=u=>-Math.PI/2+u/.8*Math.PI*2,run=on&&f<LOOK-EPS;
+  box(dx-7*K,wy-r-13*K,14*K,12*K,3,'#d9a679');dot(dx,wy,r,'#141215');c.beginPath();c.arc(dx,wy,r,0,7);c.strokeStyle='#d9a679';c.lineWidth=5*K;c.stroke();
+  if(!fastNow&&on){c.beginPath();c.moveTo(dx,wy);c.arc(dx,wy,r*.86,ang(0),ang(Math.min(f,LOOK)));c.fillStyle=run?'#8a5a3a':'#4a3a35';c.fill()}
+  for(let i=0;i<4;i++){const a=ang(i*.2),q=i===3;ln(q?'#fff':'#d9a679',(q?4:2.5)*K,[dx+Math.cos(a)*r*.74,wy+Math.sin(a)*r*.74],[dx+Math.cos(a)*r*.92,wy+Math.sin(a)*r*.92])}
+  const a=ang(on&&!fastNow?Math.min(f,LOOK):0);if(!fastNow)ln('#fff',4*K,[dx,wy],[dx+Math.cos(a)*r*.7,wy+Math.sin(a)*r*.7]);dot(dx,wy,6*K,'#fff');
+  txt('look',dx-r-8*K,wy-16*K-r*.2,14*K,INK,'right',600);
+  txt(!on?'Waiting for an edge':fastNow?'Restarts on every bit':run?`Counting: step ${Math.floor(f/.2+EPS)+1} of 3`:'Stopped until the next edge',dx,wy+r+20*K,16*K,run?INK:SOFT,'center',600);
+  // the look and the verdict
+  const vx=cx+cw*.45,seen=on&&f>=LOOK-EPS,vw=cw*.2,vh=h*.42;
+  ln(seen&&!fastNow?'#fff':'#5b4f56',3*K,[dx+r+14*K,wy],[vx-vw/2-10*K,wy]);
+  box(vx-vw/2,wy-vh/2,vw,vh,10,seen&&!fastNow?'#f5f0ea':'#1b181c',seen?'#fff':'#6b5f66',2);
+  const ic=seen&&!fastNow?'#1b120c':SOFT;
+  if(fastNow){txt('One look per bit',vx,wy-10*K,18*K,INK,'center',600);txt('about 670,000 a second',vx,wy+14*K,15*K,SOFT,'center')}
+  else if(!on){txt('Nothing to read',vx,wy-10*K,18*K,INK,'center',600);txt(t<LATCH-EPS?`quiet for ${Math.floor(t-DATA)} µs`:'latch',vx,wy+14*K,15*K,SOFT,'center')}
+  else{txt(seen?(v?'Still high':'Already low'):'Not looking yet',vx,wy-vh*.29,17*K,ic,'center',600);txt(seen?v:'?',vx,wy+vh*.1,Math.min(vh*.5,64*K),ic,'center',600)}
+  // counter
+  const nx=cx+cw*.78,hd=heard(),ps=t>=24*BIT-EPS&&on,done=!on||ps;
+  ln('#5b4f56',3*K,[vx+vw/2+10*K,wy],[nx-r-14*K,wy]);
+  txt('Bit counter',nx,wy-r*.78,16*K,SOFT,'center');txt(hd,nx,wy-r*.08,Math.min(r*.95,62*K),done?PASS:INK,'center',600);txt('of 24',nx,wy+r*.52,17*K,SOFT,'center');
+  txt(!on?'':done?'Full: this bit is passed along':`Next: ${CN[Math.min(2,hd>>3)]}, bit ${hd%8+1} of 8`,nx,wy+r+20*K,16*K,done?PASS:INK,'center',600);
+  // holding row
+  const rx=cx+22*K,rw=cw-44*K;txt('Holding row',rx,rowY-14*K,15*K,SOFT);
+  const X=row(rx,rowY,rw,rowH,b=>bitOf(cur,b),b=>b<hd&&t<LATCH-EPS,on&&!fastNow&&k<24?k:-1);
+  if(seen&&f<DROP-EPS&&!fastNow){const p=ss(f,LOOK+.12,DROP),tx=k<24?X(k):cx+cw+30*K,ty=k<24?rowY+rowH/2:wy+vh*.5,x=mix(vx,tx,p),y=mix(wy+vh*.1,ty,p*p),g=(k%24)>>3;
+    if(p>0){dot(x,y,17*K,v?CH[g]:'#1a171b');c.strokeStyle=CH[g];c.lineWidth=2.5*K;c.stroke();txt(v,x,y+1,21*K,v?'#0c0b0d':INK,'center',600)}}
+  trace(A,sh,'Voltage arriving at the pixel',0,blur,true,pad+44*K,W-pad)}
+
+function share(blur){
+  const pad=20*K,A=HT*.56,top=12*K,h=A-top*2,on=t<DATA-EPS,fastNow=blur>.5&&on,cx=W*.15,cw=W*.7,ps=passing(),li=inV(),lo=outV(),hd=heard();
+  box(cx,top,cw,h,12,'#2c262b','#93868d',1.5);txt('Pixel 1',cx+18*K,top+18*K,18*K,INK,'left',600);
+  const wy=top+h*.84,rx=cx+18*K,rw=cw*.74,rh=h*.15,y1=top+h*.27,y2=top+h*.54,nx=cx+cw*.4,gx=cx+cw*.62,g2=gx+58*K;
+  const ci=fastNow?'#b7a08d':volt(li),co=fastNow&&ps?'#b7a08d':volt(lo);
+  txt(`Holding row: ${hd} of 24`,rx,y1-13*K,15*K,SOFT);txt('Showing row: lights the LED now',rx,y2-13*K,15*K,SOFT);
+  const q=ss(t,LATCH-EPS,LATCH+12),val=b=>bitOf(cur,b);
+  row(rx,y1,rw,rh,val,b=>b<hd&&t<LATCH-EPS,on&&!ps&&!fastNow?Math.min(23,Math.floor(t/BIT+EPS)):-1);
+  row(rx,y2,rw,rh,b=>disp[b>>3]>>(7-b%8)&1,()=>true);
+  if(flash>.02){c.globalAlpha=flash;for(let i=0;i<6;i++)ln('#fff',3*K,[rx+rw*(i+.5)/6,y1+rh+3*K],[rx+rw*(i+.5)/6,y2-24*K]);c.globalAlpha=1}
+  const ex=cx+cw*.885,ey=top+h*.42,er=Math.min(cw*.065,h*.2);glow(ex,ey,er*2.1,disp,.4+flash*.4);dot(ex,ey,er,rgb(disp));c.strokeStyle='#f5f0ea';c.lineWidth=3*K;c.stroke();txt('LED',ex,ey+er+17*K,15*K,SOFT,'center');
+  // wire, counter, switch, rebuilder
+  ln(ci,(li?11:8)*K,[0,wy],[gx,wy]);
+  if(!ps&&on)ln(ci,6*K,[nx,wy],[nx,y2+rh+5*K]);
+  dot(nx,wy,8*K,ci);
+  const an=ps?0:-.6;ln(ps?PASS:INK,7*K,[gx,wy],[gx+Math.cos(an)*54*K,wy+Math.sin(an)*54*K]);dot(gx,wy,6*K,INK);dot(g2,wy,6*K,INK);
+  ln(co,(lo?11:8)*K,[g2,wy],[W,wy]);
+  box(g2+18*K,wy-17*K,cx+cw-g2-34*K,34*K,6,ps?PASS:'#1b181c',ps?PASS:'#6b5f66',1.5);txt('Signal rebuilder',(g2+18*K+cx+cw-16*K)/2,wy+1,15*K,ps?'#0c0b0d':SOFT,'center',600);
+  txt(ps?'Full: passing along':'Keeping',nx+12*K,wy-17*K,16*K,ps?PASS:INK,'left',600);
+  // in and out
+  const inLeft=on?1200-Math.floor(t/BIT+EPS):0,sent=clamp(Math.floor((t-LAG)/BIT)+1-24,0,1176);
+  txt('Bits in',pad,top+18*K,16*K,SOFT);txt('1,200',pad,top+46*K,34*K,INK,'left',600);txt(`${inLeft.toLocaleString('en-US')} to go`,pad,top+72*K,15*K,SOFT);
+  const ox=cx+cw+18*K;txt('Bits out',ox,top+18*K,16*K,SOFT);txt('1,176',ox,top+46*K,34*K,PASS,'left',600);txt(`${sent.toLocaleString('en-US')} sent`,ox,top+72*K,15*K,SOFT);
+  txt(fastNow?'High and low':li?'High':'Low',pad,wy-20*K,16*K,ci,'left',600);txt(fastNow&&ps?'High and low':lo?'High':'Low',W-pad,wy-20*K,16*K,co,'right',600);
+  // whole message, then the close-up traces
+  c.fillStyle='#1b181c';c.fillRect(0,A,W,HT-A);c.fillStyle='#4a4247';c.fillRect(0,A,W,1);
+  const g=pad+158*K,bw=W-pad-g,bh=(HT-A)*.1,b1=A+(HT-A)*.07,b2y=b1+bh*1.45,s=bw/N;
+  txt('Whole message in',pad,b1+bh/2,15*K,INK);txt('Whole message out',pad,b2y+bh/2,15*K,INK);
+  for(let i=0;i<N;i++){const p=lift(cur[i]),d1=clamp((t-i*30)/30,0,1),d2=clamp((t-LAG-i*30)/30,0,1);
+    box(g+i*s,b1,s-1.5,bh,2,'#141215','#4a4247');if(d1)box(g+i*s,b1,(s-1.5)*d1,bh,2,rgb(p));
+    if(i){box(g+i*s,b2y,s-1.5,bh,2,'#141215','#4a4247');if(d2)box(g+i*s,b2y,(s-1.5)*d2,bh,2,rgb(p))}}
+  txt('kept',g+s/2,b2y+bh/2+1,Math.min(13*K,s*.5),SOFT,'center',600);
+  const ty=b2y+bh*1.5,th=(HT-ty)/2;trace(ty,th,'In: a little worn',0,blur,false,g,W-pad);trace(ty+th,th,'Out: made fresh',1,blur,false,g,W-pad)}
+
+// voltage over time; which 0 = arriving, 1 = leaving
+function trace(y,sh,label,which,blur,big,p0,p1){
+  const w=p1-p0,now=frame*FRAME+t,hi=y+sh*(big?.34:.2),lo=y+sh*(big?.72:.8),B=BIT/pw*w,TX=a=>p0+(a-page)/pw*w,thin=(big?4:3)*K;
+  if(big){c.fillStyle='#1b181c';c.fillRect(0,y,W,sh);c.fillStyle='#4a4247';c.fillRect(0,y,W,1);txt(label,20*K,y+16*K,15*K,SOFT);txt((pw<100?pw.toFixed(pw<10?1:0)+' µs':(pw/1000).toFixed(1)+' ms')+' across',p1,y+16*K,15*K,SOFT,'right');
+    txt('high',p0-7*K,hi,14*K,SOFT,'right');txt('low',p0-7*K,lo,14*K,SOFT,'right')}else txt(label,20*K,(hi+lo)/2,15*K,which?PASS:SOFT);
+  ln('#332c31',1,[p0,lo],[p1,lo]);c.save();c.beginPath();c.rect(p0-1,y,w+2,sh);c.clip();
+  const end=blur>.5&&pw>3000?page+pw:now,lag=which?LAG:0;
+  for(let f=Math.floor(page/FRAME);f*FRAME<end;f++){
+    const f0=f*FRAME+lag,buf=f===frame?cur:prev,s0=f0+(which?24*BIT:0),s1=f0+DATA,a0=Math.max(page,f*FRAME);
+    const flat=(a,b)=>{a=Math.max(a,a0);b=Math.min(b,end);if(b>a)ln(LO,thin,[TX(a),lo],[TX(b),lo])};flat(f*FRAME,s0);flat(s1,(f+1)*FRAME);
+    if(B<6){const a=Math.max(s0,a0),b=Math.min(s1,end);if(b>a){c.fillStyle=which?PASS:HI;c.fillRect(TX(a),hi,TX(b)-TX(a),lo-hi)}}
+    else for(let k=Math.max(which?24:0,Math.floor((page-f0)/BIT));k<N*24;k++){
+      const s=f0+k*BIT;if(s>=end)break;const v=bitOf(buf,k),u=which?std(v):hiIn(buf,k),e=s+u,soft=which?0:.09,X=q=>TX(Math.min(end,q)),col=which?PASS:HI;
+      // arriving edges are rounded, rebuilt ones are square
+      const up=[[TX(s),lo]],dn=[[X(e),hi]];for(let i=1;i<=8;i++){const q=i/8;if(s+soft*q<=end)up.push([TX(s+soft*q),mix(lo,hi,1-(1-q)**3)]);if(e+soft*q<=end)dn.push([TX(e+soft*q),mix(hi,lo,1-(1-q)**3)])}
+      ln(col,thin,...up,...(end>s+soft?[[X(e),hi]]:[]));if(end>e)ln(LO,thin,...dn,...(end>e+soft?[[X(s+BIT),lo]]:[]));
+      if(!which&&B>40){const lx=TX(s+LOOK);c.setLineDash([4,5]);if(big)ln('#8d8088',1.5,[lx,hi-8*K],[lx,lo+6*K]);c.setLineDash([]);if(end>=s+LOOK)dot(lx,v?hi:lo,(big?6:4.5)*K,'#fff');
+        if(big&&end>=s+LOOK&&B>90)txt('look: '+v,lx,lo+18*K,16*K,v?HI:INK,'center',600)}}
+    if(big&&end>s1){const a=Math.max(TX(s1),p0),b=TX(Math.min(end,(f+1)*FRAME));if(b-a>80*K)txt('low: reset',(a+b)/2,(hi+lo)/2,16*K,'#a9c6d0','center',600)}}
+  c.restore();if(blur<.5){const x=clamp(TX(now),p0,p1);c.fillStyle='#fff';c.fillRect(x-1,hi-8,2,lo-hi+16)}}
+
+// how far the blinking has been blended: always steady before it could flicker on screen
+const steady=()=>ss(rate/CYC,1.1,2.2);
+function color(){
+  const pad=28*K,p=b2/CYC,S=steady(),lv=mine.map(v=>mix(p*255<v?255:0,v,S)),sz=Math.min(HT-pad*2,W*.34),x=pad+(W*.36-sz)/2,y=(HT-sz)/2,m=x+sz/2,n=y+sz/2,r=sz*.41;
+  // the package
+  box(x,y,sz,sz,sz*.05,'#ece7df','#fff',2);for(const[a,b]of[[0,.18],[0,.7],[1,.18],[1,.7]])box(a?x+sz-4*K:x-9*K,y+sz*b,13*K,sz*.12,2,'#c9b48c');
+  dot(m,n,r,'#c8c1b6');dot(m,n,r*.93,'#8f877d');
+  const light=mix(.25,.8,S);c.save();c.beginPath();c.arc(m,n,r*.93,0,7);c.clip();glow(m,n,r*1.5,mine,light*S);
+  const D=[[m-r*.42,n-r*.28],[m,n-r*.5],[m+r*.42,n-r*.28]],d=r*.24;
+  box(m-r*.34,n+r*.12,r*.68,r*.5,3,'#1c2228','#5e6a72',1.5);txt('chip',m,n+r*.37,Math.max(13,r*.16),'#cfd8dc','center',600);
+  D.forEach(([a,b],i)=>{ln('#e6c375',1.6*K,[a,b+d/2],[m+(i-1)*r*.2,n+r*.14]);const l=[0,0,0];l[i]=1;const P=PURE[i],q=lv[i]/255,pc=[P[1],P[0],P[2]];if(q>.02)glow(a,b,r*.62,pc,.75*q);
+    box(a-d/2,b-d/2,d,d,3,`rgb(${P.map(k=>Math.round(mix(52,k,q))).join()})`,'#2a2529',1.5)});c.restore();
+  // three dimmers
+  const lx=W*.4,lw=W*.36,g=(HT-pad*2)/3;
+  txt('One blink, 0 to 255',lx,pad*.62,15*K,SOFT);
+  mine.forEach((v,i)=>{const Y=pad+g*i+g*.36,h=g*.42,on=p*255<v;
+    txt(`${CN[i][0].toUpperCase()+CN[i].slice(1)}: ${v} of 255`,lx,Y-14*K,19*K,INK,'left',600);txt(`on ${Math.round(v/255*100)}% of the time`,lx+lw,Y-14*K,16*K,SOFT,'right');
+    box(lx,Y,lw,h,4,'#141215','#6b5f66');if(v)box(lx,Y,lw*v/255,h,4,CH[i]);
+    if(lw*v/255>60*K)txt('on',lx+lw*v/510,Y+h/2+1,17*K,'#0c0b0d','center',600);if(lw*(1-v/255)>60*K)txt('off',lx+lw*(1+v/255)/2,Y+h/2+1,17*K,SOFT,'center',600);
+    if(S<.5){ln('#fff',3*K,[lx+lw*p,Y-5*K],[lx+lw*p,Y+h+5*K])}
+    txt(S<.5?(on?'On':'Off'):'Blended',lx+lw+16*K,Y+h/2,(S<.5?22:16)*K,S<.5?(on?CH[i]:SOFT):INK,'left',600)});
+  // what the eye gets
+  const ex=W*.92-10*K,er=Math.min(W*.058,HT*.17);glow(ex,HT/2,er*2,mine,.4);dot(ex,HT/2,er,rgb(mine));c.strokeStyle=INK;c.lineWidth=3*K;c.stroke();
+  txt('What your',ex,HT/2+er+20*K,16*K,INK,'center',600);txt('eye sees',ex,HT/2+er+38*K,16*K,INK,'center',600)}
+
+// ---------- words and controls ----------
+const TEXT=[[
+['The pixel takes one look at each bit','There is no processor and no program in here, only fixed circuits. The rising edge of a bit starts a tiny stopwatch. It counts three steps of about 0.2 µs, then the chip looks at the wire once. Still high means 1, already low means 0. Then it stops and waits for the next edge. Pulses vary a little, but the look lands safely between a short one and a long one.'],
+['Every edge starts the stopwatch again','Because each bit restarts the timing, small errors never add up. That is why the strip needs no separate clock wire. After 24 bits the holding row is full, but the pixel keeps looking, because it has to know what to pass along.'],
+['In real time it reads about 670,000 bits a second','Each one gets the same single look. The chip has no idea what picture it is part of. It reads, counts to 24, and passes on the rest.']],
+[['Keep 24 bits, then pass on a shorter message','Only pixel 1 is wired to the controller. All 1,200 bits arrive here. The pixel keeps the first 24, then closes its switch and passes on the other 1,176, up to 0.3 µs behind. It does not forward the worn pulses it hears. It makes a fresh one for each bit, at full strength and standard length. Every later pixel does the same with what it receives.'],
+['The message gets shorter at every pixel','Pixel 2 hears 1,176 bits, pixel 3 hears 1,152, and pixel 50 hears only its own 24. No pixel knows its number. Each one simply keeps the first packet it hears. When the wire goes quiet, all of them latch, and the count starts again from zero.'],
+['In real time, 555 messages a second','Bits stream in and out almost together, always one packet shorter on the way out. If this chip stopped repeating, every pixel after it would lose its data.']],
+[['Each color is only ever fully on or fully off','The three LEDs inside have no half brightness. To make 127 out of 255, the chip switches a color on for about half of each blink and off for the rest. Move the sliders to set how long each color stays on. A newer chip blinks about 2,000 times a second, on its own timer, whether or not new data is arriving.'],
+['Speed it up and the blinking blends','As the blinks come faster, your eye stops seeing on and off and sees a steady amount of light. This page blends the drawing early so that it never flickers on your screen. The real LED never stops blinking.'],
+['In real time you see one steady color','At 2,000 blinks a second, three colors switching on and off look like a single mixed color. The name for this is pulse-width modulation. It is the last step: bits on a wire have become light.']]];
+const STOPS=SLOWS.map(a=>a.map(n=>n===1?'Real time':`Slowed ${n.toLocaleString('en-US')} times`));
+const STEPS=[[['An edge arrives','The stopwatch starts'],['Count 3 steps','About 0.6 µs in all'],['Look at the wire','High is 1, low is 0'],['Store the bit','The counter goes up by one']],
+ [['Hear a bit','One look, as always'],['Fewer than 24 so far?','Keep it in the holding row'],['Already have 24?','Send a fresh copy onward'],['Quiet for 280 µs?','Latch, then count from zero']]];
+const grp=n=>Math.round(n).toLocaleString('en-US'),nice=n=>{if(n<1.05)return 1;const p=10**Math.max(0,Math.floor(Math.log10(n))-1);return Math.round(n/p)*p};
+const set=(e,s)=>{if(e.textContent!==s)e.textContent=s};let key='';
+function words(){
+  const S=1e6/rate,on=t<DATA-EPS,slowNow=rate/60<.5,k=Math.floor(t/BIT+EPS),f=t-k*BIT;let s;
+  if(view===2)s=steady()>.5?'Blinking too fast to see':`Step ${Math.floor(b2/CYC*255)} of 255 in this blink`;
+  else if(S<1.05)s='About 670,000 bits a second';else if(!on)s=t<LATCH-EPS?`Wire quiet${fast?', fast-forwarding':''}: ${Math.floor(t-DATA)} of 280 µs`:'Latch: the LED changes color';
+  else s=slowNow?`Bit ${grp(k+1)} of 1,200, for pixel ${Math.floor(k/24)+1}`:`Hearing pixel ${Math.floor(k/24)+1}’s bits`;
+  set($('status'),s);set($('speed'),S<1.05?'Real time':`Slowed ${grp(nice(S))} times`);
+  const b=z<.6?0:z<2.6?1:2,kk=view+'-'+b;if(kk!==key){key=kk;$('ct').textContent=TEXT[view][b][0];$('cb').textContent=TEXT[view][b][1]}
+  [...$('stops').children].forEach((e,i)=>e.setAttribute('aria-pressed',i===Math.round(z)));$('zoom').setAttribute('aria-valuetext',STOPS[view][Math.round(z)]);
+  if(view<2){const a=view?(!on?3:passing()?2:slowNow?(f<LOOK?0:1):-1):on&&slowNow?(f<.1?0:f<LOOK-EPS?1:f<LOOK+.15?2:3):-1;
+    [...$('steps').children].forEach((e,i)=>e.classList.toggle('on',i===a));set($('skip'),early()?'Skip to bit 24':'Skip to the latch')}}
+function ui(){$('play').textContent=playing?'Pause':'Play';dirty=true;const two=view===2;
+  document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.v===view));
+  $('steps').hidden=two;$('mix').hidden=!two;$('step').hidden=$('skip').hidden=two;$('sample').hidden=!two;
+  if(!two)$('steps').innerHTML=STEPS[view].map(s=>`<li><b>${s[0]}</b><span>${s[1]}</span></li>`).join('');
+  $('stops').innerHTML=STOPS[view].map((s,i)=>`<button data-s="${i}">${s}</button>`).join('')}
+function setView(v){if(v===view)return;view=v;z=0;zGoal=null;$('zoom').value=0;page=-1;stopAt=null;if(v===1&&t<24*BIT)t=20*BIT;ui()}
+function setMix(a){mine=a;['g','r','b'].forEach((q,i)=>{$('m'+q).value=a[i];$('o'+q).textContent=a[i]});dirty=true}
+$('mix').oninput=()=>setMix(['g','r','b'].map(q=>+$('m'+q).value));
+$('sample').onclick=e=>{const v=e.target.dataset.x;if(v)setMix(v.split(',').map(Number))};
+const jump=matchMedia('(prefers-reduced-motion:reduce)');
+$('stops').onclick=e=>{const b=e.target.closest('button');if(!b)return;zGoal=+b.dataset.s;if(jump.matches){z=zGoal;zGoal=null;$('zoom').value=z}dirty=true};
+$('zoom').oninput=e=>{z=+e.target.value;zGoal=null;dirty=true};
+$('play').onclick=()=>{playing=!playing;stopAt=null;ui()};$('step').onclick=stepOn;$('skip').onclick=skip;
+$('views').onclick=e=>{if(e.target.dataset.v)setView(+e.target.dataset.v)};
+const app=$('app'),isFull=()=>document.fullscreenElement===app;
+function goFull(){(isFull()?document.exitFullscreen():app.requestFullscreen?app.requestFullscreen():Promise.reject()).catch(()=>{$('full').textContent='Full screen is blocked here'})}
+$('full').onclick=goFull;document.addEventListener('fullscreenchange',()=>{$('full').textContent=isFull()?'Exit full screen':'Full screen'});
+app.addEventListener('wheel',e=>{if(!isFull())return;e.preventDefault();zGoal=null;z=clamp(z+e.deltaY*(e.deltaMode?.03:.0012),0,3);$('zoom').value=z;dirty=true},{passive:false});
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase(),on=e.target;
+  if(k===' '&&on.tagName!=='BUTTON'){e.preventDefault();$('play').click()}else if(k==='arrowright'&&on.type!=='range'){e.preventDefault();stepOn()}
+  else if(k>='1'&&k<='3')setView(k-1);else if(k==='s'&&view<2)skip();else if(k==='f')goFull()});
+function size(){const r=cv.getBoundingClientRect();W=r.width;HT=r.height;dpr=Math.min(2,devicePixelRatio||1);cv.width=W*dpr;cv.height=HT*dpr;dirty=true}
+const ro=new ResizeObserver(size);ro.observe(cv);size();document.fonts?.ready.then(()=>dirty=true);
+let was=performance.now();
+function tick(ms){
+  const dt=clamp((ms-was)/1000,0,.05);was=ms;
+  if(zGoal!==null){const d=zGoal-z,q=dt*1.1;z=Math.abs(d)<=q?zGoal:z+Math.sign(d)*q;if(z===zGoal)zGoal=null;$('zoom').value=z;dirty=true}
+  if(playing){advance(dt);dirty=true}else rate=view===2?1e6/at(z,SLOWS[2]):next()[1];
+  if(flash>0){flash=Math.max(0,flash-dt/.7);dirty=true}
+  const want=clamp(Math.max(view?7.5:5,rate*.4),1,3600),now=frame*FRAME+t;
+  pw=Math.abs(want-pw)<.01*want?want:pw*(want/pw)**Math.min(1,dt*8);
+  if(now>page+pw+EPS||now<page||page<0)page=pw>1700?frame*FRAME:frame*FRAME+Math.floor(t/BIT+EPS)*BIT;
+  if(dirty){dirty=false;draw();words();if(pw!==want&&view<2)dirty=true}
+  requestAnimationFrame(tick)}
+function start(d){setMix(d?.mine||mine);if(d?.mine){setView(d.view);z=d.z;$('zoom').value=z;playing=d.playing}ui();requestAnimationFrame(tick)}
+window.__sim={hold(){const h={playing,stopAt};playing=false;stopAt=null;ui();return h},release(h){if(!playing&&h.playing){playing=true;stopAt=h.stopAt;ui()}},
+  get s(){return{playing,t,z,frame,rate,view,disp,first:cur[0],heard:heard(),steady:steady()}},set t(v){t=v;page=-1;dirty=true},inV,outV,cur:()=>cur,bitOf};
+start();
+}
+</script>
+<script src="glossary.js"></script></body></html>

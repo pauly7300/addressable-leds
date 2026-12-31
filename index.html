@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>How addressable LEDs work</title>
+<meta name="description" content="Interactive animated explainer of how WS2812B (NeoPixel) addressable LED strips work. A slider zooms from a single bit on the data wire, through a train of 24-bit packets feeding the registers inside a few pixels, out to a 50-LED strip in real time. Shows pulse timing, pass-through, reset and latch, and why a pattern can run toward the controller while data runs away from it. Clickable terms and a glossary define the vocabulary and time units. Dark circuit-board look with copper wires and glowing LEDs.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+:root{--bg:#1b181c;--stage:#0c0b0d;--ink:#f5f0ea;--soft:#bdb3ad;--cu:#eb9a63;--line:#4a4247}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);color-scheme:dark;font:17px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+.w{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
+h1,h2{font-family:"Barlow Semi Condensed",Barlow,sans-serif;font-weight:600;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,4.4vw,46px)}p{margin:0;max-width:68ch}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;padding:6px 16px;border:1px solid var(--line);border-radius:6px;background:transparent;cursor:pointer}
+button:hover{border-color:var(--cu)}button[aria-pressed=true]{background:var(--cu);border-color:var(--cu);color:#1b120c;font-weight:600}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+#app{display:flex;flex-direction:column;height:100vh;min-height:680px;background:var(--bg)}
+header{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:0 48px;align-items:start;padding:18px 28px 14px;min-height:150px}
+header h1{font-size:clamp(32px,2.7vw,46px);max-width:9em}
+#ct{font-size:clamp(23px,1.6vw,29px);margin-bottom:4px}#cb{max-width:135ch;font-size:clamp(16px,1vw,19px);line-height:1.42}
+#stage{flex:1;min-height:0;background:var(--stage);border-block:1px solid var(--line)}
+#cv{display:block;width:100%;height:100%}
+</style>
+<div id="app">
+<header><h1>How addressable LEDs work</h1><div><h2 id="ct"></h2><p id="cb"></p></div></header>
+<div id="stage"><canvas id="cv" role="img" aria-label="Animated strip of addressable LEDs with a controller on the left. The text above and below the picture describes the current step."></canvas></div>
+
+<style>
+#dock{padding:10px 28px 14px}
+#bar{display:flex;flex-wrap:wrap;gap:0 24px;justify-content:space-between;font-weight:500;font-size:19px;font-variant-numeric:tabular-nums}#speed{color:var(--cu)}#bar{align-items:center;min-height:36px}#status,#speed{flex:1 1 300px}#speed{text-align:right}#modes{font-size:17px}#modes button{min-height:34px;padding:2px 14px}
+#zr{position:relative;margin-top:4px}#zr label{position:absolute;left:0;top:0;width:min(9.5%,120px);line-height:1.15;font-size:15px;color:var(--soft)}
+#zoom{display:block;width:calc(80% + 28px);height:38px;margin:0 auto;appearance:none;-webkit-appearance:none;background:transparent;cursor:pointer}
+#zoom::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--cu),#fff)}
+#zoom::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--cu),#fff)}
+#zoom::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;margin-top:-11px;border-radius:50%;background:#fff;border:6px solid var(--cu)}
+#zoom::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:6px solid var(--cu)}
+#stops{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}#stops button{min-height:38px;padding:4px}
+#ctl{display:flex;flex-wrap:wrap;gap:8px 32px;justify-content:space-between;padding-top:12px}
+#ctl button{min-height:40px;padding:4px 15px}
+.g{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.g>span{color:var(--soft);margin-right:4px}
+#play{min-width:88px}#step{min-width:158px}
+</style>
+<div id="dock">
+<div id="bar"><span id="status"></span><div class="g" id="modes"><span>Draw data as</span><button data-m="train" title="T">Packet train</button><button data-m="bits" title="T">Bit by bit</button></div><span id="speed"></span></div>
+<div id="zr"><label for="zoom">Zoom and speed</label><input id="zoom" type="range" min="0" max="4" step="0.001" value="1"></div>
+<div id="stops"></div>
+<div id="ctl">
+<div class="g"><button id="play" title="Space">Pause</button><button id="step" title="Right arrow">Step one bit</button></div>
+<div class="g" id="dirs"><span>Pattern moves</span><button data-d="-1" title="D">Toward controller</button><button data-d="1" title="D">Away from it</button></div>
+<div class="g" id="pats"><span>Pattern</span><button data-p="comets">Comets</button><button data-p="rainbow">Rainbow</button></div>
+<div class="g"><button id="full" title="F">Full screen</button></div>
+</div></div>
+</div>
+
+<style>
+#math{padding-block:44px 14px}#math h2{font-size:32px}
+.row{display:flex;height:64px;margin-top:16px;font-weight:600;border-radius:6px;overflow:hidden}
+.row div{display:grid;place-items:center;text-align:center;line-height:1.15;padding:4px 8px}
+#facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:22px 32px;margin-top:24px}
+#facts b{display:block;font:600 38px/1.1 "Barlow Semi Condensed",Barlow,sans-serif;color:var(--cu)}
+#notes{color:var(--soft);padding-top:20px;font-size:16px}#keys{color:var(--soft);padding-block:14px 48px;font-size:16px}
+kbd{font:600 15px Barlow,sans-serif;color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:1px 7px}
+</style>
+<section id="math" class="w"><h2>One full update of 50 LEDs takes 1.8 thousandths of a second</h2>
+<div class="row"><div style="flex:1500;background:var(--cu);color:#1b120c">Data: 50 pixels, 1.5 ms</div><div style="flex:300;background:#51474d">Low: 0.3 ms</div></div>
+<div id="facts">
+<div><b>1.25 µs</b>per bit. A 0 is high for 0.4 µs, a 1 for 0.8 µs.</div>
+<div><b>30 µs</b>per pixel: 24 bits, sent green, red, then blue.</div>
+<div><b>555 a second</b>complete updates of this 50-LED strip.</div>
+<div><b>About 300</b>updates a second if you double the strip to 100.</div></div>
+<p id="notes">Timings are for a typical WS2812B; other chips and versions differ slightly. Packets and beads are drawings to help you follow the data. Each short wire between two pixels carries only one voltage at a time, high or low. Every pixel repeats the signal up to about 0.3 µs late, so a few bits are always spread along the strip: at most about 12 across all 50 pixels, never a whole packet. The brightness numbers set how long each color's LED is switched on, many times faster than your eye can see.</p>
+<p id="keys">Keys: <kbd>Space</kbd> play or pause, <kbd>→</kbd> step, <kbd>1</kbd> to <kbd>5</kbd> views, <kbd>D</kbd> flip the direction, <kbd>T</kbd> train or bits, <kbd>G</kbd> glossary, <kbd>F</kbd> full screen. In full screen, the scroll wheel zooms.</p></section>
+
+<script>
+{
+const $=i=>document.getElementById(i),cv=$('cv'),c=cv.getContext('2d');
+const N=50,BIT=1.25,PX=30,DATA=N*PX,LATCH=DATA+280,FRAME=1800;
+const CH=['#2fd45a','#ff4a3d','#4b83ff'],CN=['green','red','blue'],CU='#eb9a63',INK='#f5f0ea',SOFT='#bdb3ad';
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x)),mix=(a,b,p)=>a+(b-a)*p;
+const ss=(x,a,b)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x)};
+// value at zoom z from one number per stop, blended on a log scale
+const at=(z,a)=>{const i=Math.min(3,Math.floor(z)),p=z-i;return Math.exp(mix(Math.log(a[i]),Math.log(a[i+1]),p))};
+
+const VIEWS=[
+['One bit','A long pulse is a 1. A short pulse is a 0.','Every bit takes the same 1.25 µs, and every bit starts by going high. The pixel checks the wire about 0.6 µs later. Still high means 1, already low means 0. There is no separate clock wire: the rising edge of each bit is the clock.'],
+['A few pixels','Each pixel takes the first packet it sees and passes on the rest','The controller sends 50 packets of 24 bits. Pixel 1 keeps the first in its holding row, then lets every later packet roll through to pixel 2, which does the same. Meanwhile each LED stays lit with its old color. Once the wire has been low for about 280 \u00b5s, every pixel copies its holding row down to its showing row, and its LED changes color. That copy is called the latch. The train is simplified: \u201cBit by bit\u201d is closer to the real wire.'],
+['12 pixels','The held row fills one pixel at a time','Zoomed out, each group of 24 bits becomes one colored packet, tinted to match the pixel it is for. The first packet stops at the first pixel, the second at the second, and so on. The LEDs below stay lit with the previous picture until the latch: the moment, after the wire goes quiet, when every pixel switches to the color it is holding.'],
+['50 pixels','Data runs right. The pattern can run left.','Watch the packet sweep away from the controller. Then watch the LEDs: they all switch to their new colors in the same moment, called the latch, so you only ever see finished pictures. The controller slid its list one place before sending, so the pattern moves one place. Flip the direction and the data still runs the same way.'],
+['Real time','This is the speed your eye sees','The same strip, no longer slowed. Data is still leaving the controller and running right, 555 full pictures a second, too fast for your eye or this screen to follow. All that is left is the pattern, and it goes whichever way the controller slides its list.']];
+
+const BITS=['Bits really leave one at a time','Each bead is one bit: a single high-then-low pulse. The beads are bunched up so you can watch several at once. On a real strip, the front of a bit has already passed through about four pixels before the next bit starts, so these three pixels would usually have just one bit passing through. Once the wire has been low for about 280 \u00b5s, every pixel copies its holding row down to its showing row, and its LED changes color. That copy is called the latch.'];
+// ---------- simulation: one clock, one set of bits ----------
+let z=1,zGoal=null,dir=-1,mode='train',pat='comets',off=0,held=0,H=1;
+let frame=1,t=20,cur,prev,disp,shift=0,flash=0,rate=1,fast=false;
+let playing=!matchMedia('(prefers-reduced-motion:reduce)').matches,stopAt=null,dirty=true;
+const HUES=[[[255,70,15],[200,20,255]],[[255,190,20],[255,40,70]],[[60,255,80],[20,140,255]],[[20,190,255],[90,50,255]],[[215,60,255],[255,90,30]]]; // head, tail
+const mod=(a,n)=>((a%n)+n)%n;
+function picture(){return Array.from({length:N},(_,i)=>{
+  const u=mod(dir<0?i+off:off-i,N);
+  if(pat==='rainbow'){const h=u/N*6,f=o=>Math.round(255*clamp(Math.abs(mod(h+o,6)-3)-1,0,1));return[f(0),f(4),f(2)]}
+  const q=u%10,b=Math.pow(.76,q),[h,e]=HUES[Math.floor(u/10)];return h.map((v,j)=>Math.round(mix(v,e[j],Math.min(1,q/5))*b))})}
+const grb=p=>[p[1],p[0],p[2]];
+const bitOf=(buf,k)=>{const i=Math.floor(k/24),b=k%24;return grb(buf[i])[b>>3]>>(7-b%8)&1};
+prev=disp=picture();off=1;cur=picture();   // showing row starts with the picture sent before this one
+const vis=()=>at(z,[1,3,12,50,50]);
+const TR=()=>mode==='train'?ss(z,.3,.5):0;      // how far into the packet-train drawing we are
+const lag=()=>at(z,mode==='train'?[2,37,4,.5,.5]:[2,5,3,.5,.5]);               // µs a bead takes to cross one pixel, stretched when zoomed in
+const slow=()=>at(z,[1.6e6,mode==='train'?6e4:1.6e5,1e4,500,1]);
+function next(){                                  // [end of this stretch, µs per second]
+  const base=1e6/slow(),V=vis(),e1=Math.min(DATA,V*PX+lag()*(V+1)+6);
+  const s=t<e1?[e1,0,e1]:t<DATA?[DATA,3,DATA-e1]:t<LATCH?[LATCH,2.4,280]:[FRAME,1.8,20];
+  const r=s[1]?Math.max(base,s[2]/s[1]):base;fast=r>base*1.4;return[s[0],r]}
+function advance(dt){
+  let left=dt,guard=0;
+  while(left>1e-9&&guard++<400){
+    let[e,r]=next();rate=r;
+    if(stopAt!==null)e=Math.min(e,stopAt-(frame*FRAME));
+    const need=Math.max(0,(e-t)/r);
+    if(need>left){t+=left*r;left=0}else{t=e;left-=need;
+      if(t>=FRAME){if(disp!==cur){disp=cur;flash=1}t=0;frame++;prev=cur;
+        H=Math.max(1,Math.ceil(r/FRAME/30));
+        if(++held>=H){held=0;off=mod(off+1,N);shift=1}
+        cur=picture()}
+      if(stopAt!==null&&frame*FRAME+t>=stopAt-1e-6){stopAt=null;playing=false;ui();left=0}}
+    if(t>=LATCH+11&&disp!==cur){disp=cur;flash=1}
+  }}
+function stepOn(){
+  const now=frame*FRAME;let g;
+  if(z>=2.6)g=FRAME;else if(t>=DATA-1e-6)g=t<LATCH-1e-6?LATCH:FRAME;
+  else{const u=z<1.5&&TR()<.5?BIT:PX;g=Math.min(DATA,(Math.floor(t/u+1e-6)+1)*u)}
+  if(g===FRAME&&t>=FRAME-1e-6)g+=FRAME;
+  stopAt=now+g;playing=true;ui()}
+
+// ---------- drawing ----------
+let W=1000,HT=500,dpr=1,page=0,pw=15;
+const rgb=(p,a=1)=>`rgba(${p[0]},${p[1]},${p[2]},${a})`;
+const lift=p=>{const m=Math.max(...p,1),k=215/m;return p.map(v=>Math.round(40+v*k*.84))};
+const F=(s,w=500)=>{c.font=`${w} ${s}px "Barlow Semi Condensed",Barlow,sans-serif`};
+function txt(s,x,y,size,col=INK,al='left',w=500){F(size,w);c.fillStyle=col;c.textAlign=al;c.textBaseline='middle';c.fillText(s,x,y)}
+function box(x,y,w,h,r,fill,stroke,lw=1){c.beginPath();c.roundRect(x,y,Math.max(0,w),Math.max(0,h),Math.min(r,w/2,h/2));if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=lw;c.stroke()}}
+function glow(x,y,r,p,a){const m=Math.max(...p)/255;if(m<.03)return;const g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,rgb(p,a*m));g.addColorStop(1,rgb(p,0));c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r)}
+
+function draw(){
+  c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,HT);
+  const K=clamp(Math.min(W/1240,HT/480),.8,1.6),deep=1-ss(z,1.4,1.65),wide=ss(z,1.48,1.75),blur=ss(rate/60/FRAME,.12,.6);
+  const sh=HT*mix(.5,.25,ss(z,0,1)),A=HT-sh;                    // scope height, strip height
+  const cw=clamp(W*.11,96,230),pad=20,x0=pad+cw+(22);
+  const V=vis(),pitch=(W-x0-(z>2.5?pad:pad*.6))/V,D=lag();
+  const wy=mix(A*.36,Math.max(32,A*.115),deep),bw=pitch*.93,X=i=>x0+i*pitch;
+  const cell=b=>.05+b*.9/24*.93+Math.floor(b/8)*.008,cs=pitch*.9/24*.93; // cell position inside a pixel, in pitches
+  const n=Math.min(N,Math.ceil(V+.3));
+  const by=wy-Math.min(28*K,wy-6),bb=A-(12),bh=bb-wy;
+  const hy=wy+bh*.15,hh=bh*.135,sy=wy+bh*.365,sh2=bh*.135;
+  const sp=Math.min(rate/60,99),beadPx=BIT/D*pitch,T=TR(),DR=mix(.8,4,T),beads=deep*(1-ss(sp,.5,1.1))*(mode==='train'?1-ss(z,.3,.4):1),TA=mode==='train'?ss(z,.4,.5):0;
+  const passing=i=>t>=(i*24+23)*BIT+.6+D*(i+cell(23))&&t<LATCH+11;  // pixel i has its 24 bits
+
+  // boards behind the wire
+  if(deep>0){c.globalAlpha=deep;for(let i=0;i<n;i++)box(X(i),by,bw,bb-by,10,'#2c262b','#574c52')}
+  c.globalAlpha=1;
+  // wire
+  c.lineCap='butt';c.strokeStyle='#6e4a33';c.lineWidth=mix(4,8,deep);c.beginPath();c.moveTo(pad+cw,wy);
+  if(deep>.5)for(let i=0;i<n;i++)if(!passing(i)){c.lineTo(X(i+.905),wy);c.moveTo(X(i+.985),wy)}
+  c.lineTo(z>2.5?Math.min(W,X(V)):W,wy);c.stroke();
+  if(deep>.5)for(let i=0;i<n;i++){                                // keep / pass switch at each pixel's output
+    const a=X(i+.905),b=X(i+.985),on=passing(i),L=b-a;c.globalAlpha=deep;c.strokeStyle=on?'#8fe0d6':INK;c.lineWidth=5*K;c.lineCap='round';
+    c.beginPath();c.moveTo(a,wy);c.lineTo(on?b:a+L*.8,on?wy:wy-Math.min(L*.6,20*K));c.stroke();c.lineCap='butt';
+    for(const x of[a,b]){c.beginPath();c.arc(x,wy,4.5*K,0,7);c.fillStyle=on?'#8fe0d6':INK;c.fill()}c.globalAlpha=1}
+
+  // packets on the wire
+  const live=(1-blur)*(mode==='train'&&z>.25&&deep>0?1-deep:1-beads);
+  if(blur>0){c.globalAlpha=blur*.75;c.strokeStyle='#ffe2c9';c.lineWidth=6;c.beginPath();c.moveTo(pad+cw,wy);c.lineTo(X(N)-pitch*.5,wy);c.stroke();c.globalAlpha=1}
+  if(live>.01&&t>0){
+    const last=Math.min(N-1,Math.floor(t/PX));
+    for(let i=last;i>=0;i--){
+      const dest=i+(deep>.5?.5:.45),head=Math.min(dest,(t-i*PX)/D),tail=Math.max(0,(t-(i+1)*PX)/D);
+      if(tail>=dest)break;
+      const col=lift(cur[i]);c.globalAlpha=live*.75;c.strokeStyle=rgb(col);c.lineWidth=mix(4,8,deep);
+      c.beginPath();c.moveTo(tail?X(tail):pad+cw,wy);c.lineTo(X(head),wy);c.stroke();
+      if(wide>0){const s=clamp(pitch*.7,11,30);c.globalAlpha=live*wide;glow(X(head),wy,s*1.8,col,.7);box(X(head)-s/2,wy-s/2,s,s,s*.25,rgb(col),'#fff',1.5)}
+    }c.globalAlpha=1}
+
+  if(deep>0)drawDeep();
+  if(wide>0)drawWide();
+  drawBox();drawScope();
+
+  function drawDeep(){
+    c.globalAlpha=deep;
+    const q=clamp((t-LATCH)/11,0,1),after=t>=LATCH+11,fs=clamp(cs*.95,0,Math.min(30,hh*.62)),dig=cs>=9;
+    for(let i=0;i<n;i++){
+      let got=0;glow(X(i)+bw/2,wy+bh*.905,bw*.42,disp[i],.45+flash*.4);
+      for(let b=0;b<24;b++){
+        const k=i*24+b,x=X(i+cell(b)),w=cs*.86,g=b>>3,ch=CH[g];
+        const full=t>=k*BIT+.6+D*(i+cell(b))+DR&&!after,v=bitOf(cur,k);if(full)got++;
+        box(x,hy,w,hh,3,'#141215','#6b5f66');
+        if(full&&q===0)bitCell(x,hy,w,hh,v,ch,dig,fs);
+        box(x,sy,w,sh2,3,'#141215','#6b5f66');
+        bitCell(x,sy,w,sh2,bitOf(disp,k),ch,dig,fs);
+        if(full&&q>0){const e=q*q;bitCell(x,mix(hy,sy,e),w,hh,v,ch,dig,fs)}
+      }
+      const lab=clamp(bh*.045,11,24);
+      if(bw>170){
+        const full24='Holding'+(after?'':': '+got+' of 24 bits');F(lab);const roomy=c.measureText(full24).width+lab*7.6<cs*24;
+        txt(roomy?full24:after?'':got+' of 24',X(i+cell(0)),hy-lab*.75,lab,SOFT);
+        F(lab);const sl='Showing now: this row lights the LED';txt(c.measureText(sl).width<cs*24?sl:'Showing now',X(i+cell(0)),sy-lab*.75,lab,SOFT);
+        const on=passing(i),pl=on?'Passing along':'Keeping';F(lab*.92,600);const pwid=c.measureText(pl).width+lab,px=X(i+cell(23))+cs-pwid;
+        box(px,hy-lab*1.45,pwid,lab*1.32,lab*.6,on?'#8fe0d6':null,on?'#8fe0d6':SOFT,1.5);txt(pl,px+pwid/2,hy-lab*.77,lab*.92,on?'#0c0b0d':INK,'center',600)}
+      const p=grb(disp[i]);
+      for(let g=0;g<3;g++){
+        const gx=X(i+cell(g*8)),gw=cs*8,mx=gx+gw/2,ny=wy+bh*.53,nh=bh*.12,ly=wy+bh*.69,lh=bh*.1;
+        c.strokeStyle=CH[g];c.lineWidth=2;c.beginPath();c.moveTo(mx,sy+sh2);c.lineTo(mx,ny);c.moveTo(mx,ny+nh);c.lineTo(mx,ly);c.stroke();
+        box(gx+gw*.16,ny,gw*.68,nh,5,'#f5f0ea',CH[g],2);
+        txt(p[g],mx,ny+nh/2+1,clamp(Math.min(nh*.8,gw*.36),10,44),'#1b120c','center',600);
+        const lamp=[0,0,0];lamp[[1,0,2][g]]=p[g];
+        box(gx+gw*.06,ly,gw*.88,lh,4,rgb(lamp),'#93868d')}
+      const ly=wy+bh*.84,lh=bh*.13,lx=X(i)+bw*.2,lw=bw*.6;
+      box(lx,ly,lw,lh,8,rgb(disp[i]),flash>.05&&z>.5?'#fff':'#d8cdc6',2+flash*3);
+    }
+    if(TA>0)drawTrain();
+    // travelling bits
+    if(beads>.01){
+      const R=clamp(Math.min(beadPx*.42,(hy-wy)*.5),4,26);
+      for(let k=Math.min(N*24-1,Math.floor((t-.6)/BIT));k>=0;k--){
+        const i=Math.floor(k/24),b=k%24,dest=i+cell(b)+cs/pitch*.43,age=t-k*BIT-.6,pos=age/D;
+        if(pos>V+1||age>D*(V+2)+2)break;
+        const dr=(age-D*(i+cell(b)))/.8;if(dr>=1)continue;
+        const v=bitOf(cur,k),x=X(Math.min(pos,dest)),y=dr>0?mix(wy,hy+hh/2,dr*dr):wy;
+        c.globalAlpha=deep*beads;c.beginPath();c.arc(x,y,R,0,7);c.fillStyle=v?CH[b>>3]:'#1a171b';c.fill();c.strokeStyle=CH[b>>3];c.lineWidth=2.5;c.stroke();
+        if(R>7)txt(v,x,y+1,R*1.25,v?'#0c0b0d':INK,'center',600)}
+    }
+    c.globalAlpha=1}
+
+  function drawTrain(){                                          // each packet is a car of 24 bits, front bit on the right
+    const cwid=Math.min(beadPx,40),up=Math.min(17*K,hy-wy-clamp(bh*.045,11,24)*1.5-2),cap=up*.82,dig=cwid>=9&&sp<2,cy=wy-up+cap,ch=up*2-cap-3*K;
+    c.save();c.beginPath();c.rect(pad+cw,0,W,A);c.clip();
+    for(let i=Math.min(N-1,Math.floor((t+BIT)/PX));i>=0;i--){
+      const P=b=>(t-(i*24+b)*BIT-.6)/D;                           // where bit b would be on the wire
+      if(P(23)>Math.min(V+1.3,i+cell(23)+DR/D))break;
+      let front=0;while(front<24&&P(front)>=i+cell(front)+cs/pitch*.43)front++;
+      const tint=lift(cur[i]);c.globalAlpha=deep*TA;
+      if(front<24){
+        const xr=X(P(front))+cwid/2,xl=X(P(23))-cwid/2;
+        box(xl-3,wy-up,xr-xl+6,up*2,5,rgb(tint),'#fff',1.5);
+        const l=Math.max(xl,pad+cw),w=Math.min(xr,W)-l;if(w>70*K)txt('for pixel '+(i+1),l+w/2,wy-up+cap/2+1,Math.min(13*K,cap),'#0c0b0d','center',600);
+        for(let b=front;b<24;b++){const x=X(P(b));if(x<pad+cw-cwid||x>W+cwid)continue;
+          const v=bitOf(cur,i*24+b),g=b>>3;box(x-cwid*.45,cy,cwid*.9,ch,2,v?CH[g]:'#1a171b',CH[g],1);
+          if(dig)txt(v,x,cy+ch/2+1,Math.min(cwid*1.05,ch*.85),v?'#0c0b0d':INK,'center',600)}}
+      if(i<n)for(let b=0;b<front;b++){                            // bits dropping into the holding row
+        const dr=(P(b)-i-cell(b)-cs/pitch*.43)*D/DR;if(dr>=1||dr<0)continue;
+        const v=bitOf(cur,i*24+b),g=b>>3,x=X(i+cell(b));box(x,mix(cy,hy,dr*dr),cs*.86,mix(ch,hh,dr),3,v?CH[g]:'#1a171b',CH[g],1)}
+    }c.restore();c.globalAlpha=deep}
+
+  function bitCell(x,y,w,h,v,ch,dig,fs){
+    box(x,y,w,h,3,v?ch:'#2a2529',ch,1);if(dig)txt(v,x+w/2,y+h/2+1,fs,v?'#0c0b0d':INK,'center',600)}
+
+  function drawWide(){
+    c.globalAlpha=wide;
+    const s=clamp(pitch*.8,3,96),ly=A*.16,ry=A*.53,led=A*.8,ls=15*K,lx=x0;
+    txt('The controller\u2019s list for this picture',lx,ly-Math.min(s*.5,17*K)-13*K,ls,SOFT);
+    if(blur<.5){c.globalAlpha=wide*(1-blur);txt('Received, not shown yet',lx,ry+Math.min(s*.5,18*K)+15*K,ls,SOFT);c.globalAlpha=wide}
+    const sl=shift*(1-blur)*pitch*-dir;                         // list slides one place as a new picture starts
+    c.save();c.beginPath();c.rect(x0-2,0,W,A);c.clip();
+    for(let i=0;i<n;i++){
+      const cx=X(i)+pitch*.45,lh=clamp(s,10,34*K);
+      box(cx+sl-s/2,ly-lh/2,s,lh,3,rgb(cur[i]),s<8?null:'#6b5f66');
+      const got=t>=(i+1)*PX+D*i&&t<LATCH+11,rh=clamp(s,10,36*K);
+      if(blur<1){c.globalAlpha=wide*(1-blur);box(cx-s/2,ry-rh/2,s,rh,3,got?rgb(cur[i]):'#141215',s<8?null:got?'#d8cdc6':'#574c52');
+        if(flash>.02){c.globalAlpha=wide*(1-blur)*flash*.8;c.strokeStyle='#fff';c.lineWidth=2;c.beginPath();c.moveTo(cx,ry+rh/2);c.lineTo(cx,led-s*.5);c.stroke()}
+        c.globalAlpha=wide}
+      const eh=Math.max(s,18,Math.min(s*1.5,A*.13));glow(cx,led,Math.max(s*1.7,36*K),disp[i],.6);
+      box(cx-s/2,led-eh/2,s,eh,s*.22,rgb(disp[i]),flash*(1-blur)>.05?'#fff':s<8?null:'#93868d',1+flash*(1-blur)*(s<8?0:2));
+    }
+    c.restore();
+    txt('LEDs',lx,led+Math.max(s,18,Math.min(s*1.5,A*.13))/2+17*K,ls,SOFT);
+    c.globalAlpha=1}
+
+  function drawBox(){                                            // controller
+    const top=mix(A*.22,by,deep),h=mix(A*.28,Math.min(bb-by,190*K),deep);
+    box(pad,top,cw,h,8,'#33505a','#8fb3bd',1.5);
+    const m=pad+cw/2,f=17*K;txt('Controller',m,top+18*K,f,INK,'center',600);
+    if(blur<.5&&h>70){
+      const i=Math.min(N-1,Math.floor(t/PX)),on=t<DATA,y=top+44*K;
+      txt(on?'Sending':'Holding',m,y,14*K,'#d3e3e7','center');
+      txt(on?'pixel '+(i+1):'wire low',m,y+18*K,15*K,INK,'center',600);
+      if(deep>.6&&h>125*K&&on){if(h>150*K&&i<N-1)txt((N-1-i)+' more to send',m,y+104*K,14*K,'#d3e3e7','center');box(pad+cw*.2,y+34*K,cw*.6,24*K,4,rgb(cur[i]),'#fff');
+        txt(grb(cur[i]).join(' '),m,y+74*K,14*K,'#d3e3e7','center')}}}
+
+  function drawScope(){                                          // voltage on the wire, swept left to right
+    const y=A,p0=pad+46*K,p1=W-pad,w=p1-p0,now=frame*FRAME+t;
+    const hi=y+sh*.34,lo=y+sh*.72,B=BIT/pw*w,TX=a=>p0+(a-page)/pw*w,big=B>110;
+    c.fillStyle='#1b181c';c.fillRect(0,y,W,sh);c.fillStyle='#4a4247';c.fillRect(0,y,W,1);
+    txt('Voltage on the data wire',pad,y+16*K,15*K,SOFT);
+    txt('high',p0-6,hi,14*K,SOFT,'right');txt('low',p0-6,lo,14*K,SOFT,'right');
+    c.strokeStyle='#3a3338';c.lineWidth=1;c.beginPath();c.moveTo(p0,hi);c.lineTo(p1,hi);c.moveTo(p0,lo);c.lineTo(p1,lo);c.stroke();
+    c.save();c.beginPath();c.rect(p0-1,y,w+2,sh);c.clip();
+    const end=blur>.5?page+pw:now;
+    for(let f=Math.floor(page/FRAME);f*FRAME<end;f++){
+      const f0=f*FRAME,buf=f===frame?cur:prev;
+      if(B>7&&blur<.5){
+        const a=Math.max(0,Math.floor((page-f0)/BIT)),z1=Math.min(N*24-1,Math.floor((end-f0)/BIT));
+        c.lineWidth=big?4:2.5;c.lineJoin='round';
+        for(let k=a;k<=z1;k++){
+          const s=f0+k*BIT,v=bitOf(buf,k),hiT=v?.8:.4,g=(k%24)>>3,xs=TX(s),xf=TX(Math.min(end,s+hiT)),xe=TX(Math.min(end,s+BIT));
+          c.strokeStyle=CH[g];c.beginPath();c.moveTo(xs,lo);c.lineTo(xs,hi);c.lineTo(xf,hi);
+          if(end>s+hiT){c.lineTo(xf,lo);c.lineTo(xe,lo)}c.stroke();
+          if(big){c.strokeStyle='#f5f0ea';c.setLineDash([4,5]);c.lineWidth=1.5;c.beginPath();c.moveTo(TX(s+.6),hi-16);c.lineTo(TX(s+.6),lo+8);c.stroke();c.setLineDash([]);c.lineWidth=4;
+            if(k===a&&hi-y>70*K)txt('pixel checks here',TX(s+.6),hi-26*K,15*K,SOFT,TX(s+.6)-p0<60?'left':'center')
+            if(end>=s+.6){c.beginPath();c.arc(TX(s+.6),v?hi:lo,6,0,7);c.fillStyle='#fff';c.fill();}
+            if(end>=s+hiT)txt((v?'0.8':'0.4')+' µs high',xs+6,lo+20*K,15*K,SOFT)}
+          if(end>=s+(big?BIT*.98:.6))txt(v,TX(s+(big?.99:.62)),big?(hi+lo)/2:lo+16*K,big?clamp(sh*.16,24,64):clamp(B*.6,9,17*K),v?CH[g]:INK,'center',600)}
+      }else{
+        const e=Math.min(end,f0+DATA),px=PX/pw*w;
+        if(px>5&&blur<.5)for(let i=Math.max(0,Math.floor((page-f0)/PX));i*PX+f0<e;i++){const s=f0+i*PX;c.fillStyle=rgb(lift(buf[i]));c.fillRect(TX(s)+.5,hi,Math.max(.5,(Math.min(e,s+PX)-s)/pw*w-1),lo-hi)}
+        else{c.fillStyle=CU;c.fillRect(TX(f0),hi,Math.max(0,TX(e)-TX(f0)),lo-hi)}
+        const dw=TX(f0+DATA)-TX(f0);if(dw>150&&pw>1000&&TX(f0)>=p0-1&&end>=f0+DATA)txt('Data for 50 pixels',TX(f0)+dw/2,(hi+lo)/2,17*K,'#1b120c','center',600)}
+      const a=f0+DATA,e=Math.min(end,f0+FRAME);
+      if(e>a){c.strokeStyle='#fff';c.lineWidth=big?4:2.5;c.beginPath();c.moveTo(TX(a),lo);c.lineTo(TX(e),lo);c.stroke();
+        const m0=Math.max(p0,TX(a)),m1=TX(e);if(m1-m0>80*K)txt('low: reset',(m0+m1)/2,(hi+lo)/2,15*K,INK,'center')}
+    }
+    c.restore();
+    if(blur<.5){const x=clamp(TX(now),p0,p1);c.fillStyle='#fff';c.fillRect(x-1,hi-9,2,lo-hi+18)}
+    const wl=pw<100?pw.toFixed(pw<10?1:0)+' µs':(pw/1000).toFixed(1)+' ms';
+    txt(wl+' across',W-pad,y+16*K,15*K,SOFT,'right')}
+}
+
+// ---------- words and controls ----------
+const grp=n=>Math.round(n).toLocaleString('en-US');
+const nice=n=>{if(n<1.05)return 1;const p=10**Math.max(0,Math.floor(Math.log10(n))-1);return Math.round(n/p)*p};
+const set=(e,s)=>{if(e.textContent!==s)e.textContent=s};let vi=-1;
+function words(){
+  const S=1e6/rate,V=Math.floor(vis()),i=Math.min(N-1,Math.floor(t/PX)),k=Math.floor(t/BIT)%24;let s;
+  if(S<8)s=S<1.05?`Each picture is sent ${H} times before the pattern moves on`:'Nearly full speed';
+  else if(t>=LATCH)s='Latch: all pixels change at once';
+  else if(t>=DATA)s=`Wire held low: ${Math.floor(t-DATA)} of 280 µs`;
+  else if(fast)s=`Fast-forwarding while pixels ${V+1} to 50 get their bits`;
+  else if(z<1.6)s=`Sending pixel ${i+1}, ${CN[k>>3]}, bit ${k%8+1} of 8`;
+  else s=z<2.6?`Sending pixel ${i+1} of 50`:'Sending 50 packets, first pixel first';
+  set($('status'),s);
+  set($('speed'),S<1.05?'Real time':`Slowed ${grp(nice(S))} times`);
+  const v=Math.round(z),key=v+mode;$('modes').style.visibility=z>.35&&z<1.7?'':'hidden';if(key!==vi){vi=key;const w=v===1&&mode==='bits'?BITS:VIEWS[v].slice(1);$('ct').textContent=w[0];$('cb').textContent=w[1];
+    [...$('stops').children].forEach((b,j)=>b.setAttribute('aria-pressed',j===v));$('zoom').setAttribute('aria-valuetext',VIEWS[v][0])}
+  set($('step'),z<1.5?TR()<.5?'Step one bit':'Step one packet':z<2.6?'Step one pixel':'Step one picture')}
+function ui(){$('play').textContent=playing?'Pause':'Play';dirty=true;
+  document.querySelectorAll('[data-d]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.d===dir));
+  document.querySelectorAll('[data-m]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===mode));
+  document.querySelectorAll('[data-p]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===pat))}
+$('stops').innerHTML=VIEWS.map((v,i)=>`<button data-s="${i}">${v[0]}</button>`).join('');
+const jump=matchMedia('(prefers-reduced-motion:reduce)');
+$('stops').onclick=e=>{const b=e.target.closest('button');if(!b)return;zGoal=+b.dataset.s;if(jump.matches){z=zGoal;zGoal=null;$('zoom').value=z}dirty=true};
+$('zoom').oninput=e=>{z=+e.target.value;zGoal=null;dirty=true};
+$('play').onclick=()=>{playing=!playing;stopAt=null;ui()};
+$('step').onclick=stepOn;
+$('dirs').onclick=e=>{if(e.target.dataset.d){dir=+e.target.dataset.d;ui()}};
+const setMode=m=>{mode=m;ui()};$('modes').onclick=e=>{if(e.target.dataset.m)setMode(e.target.dataset.m)};
+$('pats').onclick=e=>{if(e.target.dataset.p){pat=e.target.dataset.p;ui()}};
+
+const app=$('app'),isFull=()=>document.fullscreenElement===app;
+function full(){(isFull()?document.exitFullscreen():app.requestFullscreen?app.requestFullscreen():Promise.reject()).catch(()=>{$('full').textContent='Full screen is blocked here'})}
+$('full').onclick=full;
+document.addEventListener('fullscreenchange',()=>{$('full').textContent=isFull()?'Exit full screen':'Full screen'});
+app.addEventListener('wheel',e=>{if(!isFull())return;e.preventDefault();zGoal=null;z=clamp(z+e.deltaY*(e.deltaMode?.03:.0012),0,4);$('zoom').value=z;dirty=true},{passive:false});
+addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase(),on=e.target;
+  if(k===' '&&on.tagName!=='BUTTON'){e.preventDefault();$('play').click()}
+  else if(k==='arrowright'&&on.id!=='zoom'){e.preventDefault();stepOn()}
+  else if(k>='1'&&k<='5')$('stops').children[k-1].click();
+  else if(k==='d'){dir=-dir;ui()}else if(k==='f')full();else if(k==='t'&&z>.35&&z<1.7)setMode(mode==='train'?'bits':'train')});
+function size(){const r=cv.getBoundingClientRect();W=r.width;HT=r.height;dpr=Math.min(2,devicePixelRatio||1);cv.width=W*dpr;cv.height=HT*dpr;dirty=true}
+const ro=new ResizeObserver(size);ro.observe(cv);size();
+document.fonts?.ready.then(()=>dirty=true);
+let was=performance.now();
+function tick(ms){
+  const dt=clamp((ms-was)/1000,0,.05);was=ms;
+  if(zGoal!==null){const d=zGoal-z,m=dt*1.1;z=Math.abs(d)<=m?zGoal:z+Math.sign(d)*m;if(z===zGoal)zGoal=null;$('zoom').value=z;dirty=true}
+  if(playing){advance(dt);dirty=true}else rate=next()[1];
+  if(shift>0||flash>0){shift=Math.max(0,shift-dt/.28);flash=Math.max(0,flash-dt/.4);dirty=true}
+  const want=clamp(Math.max(at(z,[5,15,90,3600,3600]),rate*.5),1,3600),now=frame*FRAME+t;
+  pw=Math.abs(want-pw)<.01*want?want:pw*Math.pow(want/pw,Math.min(1,dt*8));
+  if(now>page+pw||now<page)page=pw>1700?frame*FRAME:pw>60?frame*FRAME+Math.floor(t/PX)*PX:frame*FRAME+Math.floor(t/BIT+1e-6)*BIT;
+  if(dirty){dirty=false;draw();words();if(pw!==want)dirty=true}
+  requestAnimationFrame(tick)}
+function start(d){if(d&&d.pat){z=d.z;dir=d.dir;pat=d.pat;mode=d.mode||mode;playing=d.playing;cur=picture();$('zoom').value=z}ui();requestAnimationFrame(tick)}
+window.__sim={hold(){const h={playing,stopAt};playing=false;stopAt=null;ui();return h},release(h){if(!playing&&h.playing){playing=true;stopAt=h.stopAt;ui()}},get s(){return{playing,mode,passing:0,z,t,frame,off,rate,H,cur,disp,dir}},set z(v){z=v;dirty=true}};
+start();
+}
+</script>
+<script src="glossary.js"></script></body></html>
