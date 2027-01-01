@@ -30,3 +30,4 @@ Copy the whole folder to any static web host, keeping the file names together. I
 - Definitions: edit the list at the top of `glossary.js`. All three pages update.
 - Explanations: in each page, look for `VIEWS` and `BITS` (`index.html`) or `TEXT` (the other two).
 - Page names and links: `PAGES` in `glossary.js`.
+- Link previews: the `og:` tags at the top of each page, and `preview.png`. They contain the site's full address, so update all three pages if it moves.
